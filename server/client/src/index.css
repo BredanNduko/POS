@@ -1,0 +1,8 @@
+body { font-family: Inter, Arial, Helvetica, sans-serif; background:#f4f6f9; }
+.app-shell { display: flex; min-height: 100vh; }
+.sidebar { width: 220px; background: linear-gradient(180deg,#0d6efd,#6610f2); color: white; padding: 20px; }
+.sidebar .nav-link { color: rgba(255,255,255,0.9); }
+.sidebar .nav-link.active { background: rgba(255,255,255,0.1); border-radius:8px; }
+.main { flex:1; padding: 24px; }
+.card-stat { color: white; border-radius: 12px; box-shadow: 0 6px 18px rgba(13,110,253,0.08); }
+.table-striped > tbody > tr:nth-of-type(odd) { background-color: rgba(0,0,0,0.02); }
