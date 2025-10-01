@@ -1,4 +1,4 @@
-POS - Corrected Full Project (React + Django REST)
+POS - Project (React + Django REST)
 --------------------------------------------------
 What is included:
 - server/ : Django REST backend (inventory & sales apps)
