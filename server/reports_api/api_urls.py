@@ -1,6 +1,7 @@
 from django.urls import path
-from .views import daily_report
+
+from .views import summary
 
 urlpatterns = [
-    path('reports/daily/', daily_report),
+    path('reports/summary/', summary),
 ]

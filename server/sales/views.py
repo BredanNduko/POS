@@ -1,57 +1,56 @@
-from rest_framework import viewsets
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.shortcuts import get_object_or_404
-from decimal import Decimal
 
-from .models import Customer, Sale, Credit, CreditPayment
-from .serializers import CustomerSerializer, SaleSerializer, CreditSerializer
+from .models import Credit, CreditPayment, Customer, Sale
+from .serializers import CreditSerializer, CustomerSerializer, SaleSerializer
 
 
 class CustomerViewSet(viewsets.ModelViewSet):
-    queryset = Customer.objects.all()
+    queryset = Customer.objects.order_by('name')
     serializer_class = CustomerSerializer
 
+    def destroy(self, request, *args, **kwargs):
+        customer = self.get_object()
+        if Credit.objects.filter(customer=customer).exists():
+            return Response(
+                {'detail': f'{customer.name} has bought on credit, so they stay in your records.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return super().destroy(request, *args, **kwargs)
 
-class SaleViewSet(viewsets.ModelViewSet):
-    queryset = Sale.objects.all().order_by("-date")
+
+class SaleViewSet(
+    mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet,
+):
+    """A recorded sale can't be edited or deleted: stock and credit depend on it."""
+
+    queryset = Sale.objects.select_related('customer').prefetch_related('items__item').order_by('-date')
     serializer_class = SaleSerializer
 
 
-class CreditViewSet(viewsets.ModelViewSet):
-    queryset = Credit.objects.all()
+class PaymentSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=1)
+
+
+class CreditViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = Credit.objects.select_related('customer', 'sale').prefetch_related('payments').order_by('-sale__date')
     serializer_class = CreditSerializer
 
-    @action(detail=True, methods=["post"])
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
     def pay(self, request, pk=None):
-        """
-        Custom endpoint: POST /api/credits/{id}/pay/
-        {
-            "amount": 500
-        }
-        """
-        credit = get_object_or_404(Credit, pk=pk)
-        try:
-            amount = Decimal(str(request.data.get("amount", "0")))
-        except Exception:
-            return Response({"error": "Invalid amount"}, status=400)
+        """POST /api/credits/<id>/pay/ with {"amount": 500}."""
+        payment = PaymentSerializer(data=request.data)
+        payment.is_valid(raise_exception=True)
+        amount = payment.validated_data['amount']
 
-        if amount <= 0:
-            return Response({"error": "Payment must be positive"}, status=400)
-
+        credit = get_object_or_404(Credit.objects.select_for_update(), pk=pk)
         if amount > credit.balance:
-            return Response({"error": f"Cannot pay more than balance ({credit.balance})"}, status=400)
+            raise serializers.ValidationError({'amount': [f'They only owe {credit.balance}.']})
 
-        # Record payment
         CreditPayment.objects.create(credit=credit, amount=amount)
-
-        # Update credit record
         credit.update_payment(amount)
-
-        return Response({
-            "message": "Payment recorded",
-            "credit_id": credit.id,
-            "amount_paid": str(credit.amount_paid),
-            "balance": str(credit.balance),
-            "cleared": credit.cleared,
-        })
+        return Response(CreditSerializer(self.get_queryset().get(pk=pk)).data)

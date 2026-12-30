@@ -1,23 +1,36 @@
+from datetime import timedelta
+from decimal import Decimal
+
+from django.db.models import Count, F, Sum
+from django.db.models.functions import TruncDate
 from django.utils import timezone
-from django.db.models import Sum
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-from sales.models import Sale
+
 from inventory.models import Item
-from datetime import datetime
+from sales.models import Credit, Customer, Sale
+
 
 @api_view(['GET'])
-def daily_report(request):
-    today = timezone.localtime(timezone.now()).date()
-    start = datetime.combine(today, datetime.min.time())
-    end = datetime.combine(today, datetime.max.time())
-    sales = Sale.objects.filter(date__range=(start, end))
-    total_sales = sales.aggregate(total=Sum('total'))['total'] or 0
-    total_profit = sales.aggregate(total_p=Sum('total_profit'))['total_p'] or 0
-    items = Item.objects.all().values('id','name','quantity','price','low_stock_level')
+def summary(request):
+    """Today's numbers and the last seven days, in the shop's own time zone."""
+    today = timezone.localdate()
+    week = [today - timedelta(days=back) for back in range(6, -1, -1)]
+    by_day = {
+        row['day']: row
+        for row in Sale.objects.filter(date__date__gte=week[0])
+        .annotate(day=TruncDate('date'))
+        .values('day')
+        .annotate(total=Sum('total'), profit=Sum('total_profit'), sales=Count('id'))
+    }
+    zero = {'total': Decimal(0), 'profit': Decimal(0), 'sales': 0}
+    days = [{**zero, **by_day.get(day, {}), 'day': str(day)} for day in week]
+    owed = Credit.objects.filter(cleared=False).aggregate(sum=Sum(F('amount_owed') - F('amount_paid')))['sum']
     return Response({
-        'date': str(today),
-        'total_sales': float(total_sales),
-        'total_profit': float(total_profit),
-        'inventory': list(items)
+        'today': days[-1],
+        'days': days,
+        'credit_outstanding': owed or 0,
+        'items': Item.objects.count(),
+        'low_stock': Item.objects.filter(quantity__lte=F('low_stock_level')).count(),
+        'customers': Customer.objects.count(),
     })

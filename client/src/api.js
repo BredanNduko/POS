@@ -1,6 +1,53 @@
-const API_ROOT = process.env.REACT_APP_API || 'http://127.0.0.1:8000/api/';
-function join(path){ return API_ROOT + (path.startsWith('/')? path.slice(1): path); }
-export async function apiGet(path){ const r = await fetch(join(path)); if(!r.ok) throw new Error('Network response not ok'); return r.json(); }
-export async function apiPost(path, data){ const r = await fetch(join(path), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)}); if(r.status===204) return {}; if(!r.ok){ const txt = await r.text(); throw new Error(txt || 'Network response not ok'); } return r.json(); }
-export async function apiPut(path, data){ const r = await fetch(join(path), {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)}); if(!r.ok) throw new Error('Network response not ok'); return r.json(); }
-export async function apiDelete(path){ const r = await fetch(join(path), {method:'DELETE'}); return r.status; }
+import { demoRequest } from './demo/server';
+
+const ROOT = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api').replace(/\/$/, '');
+const TOKEN = 'pos.token';
+
+let onSignedOut = () => {};
+export const whenSignedOut = (callback) => { onSignedOut = callback; };
+export const getToken = () => localStorage.getItem(TOKEN);
+export const signOut = () => { localStorage.removeItem(TOKEN); onSignedOut(); };
+
+/** The server answers {detail}, {field: [messages]} or [messages]. People only need the sentence. */
+function readableError(body) {
+  if (!body) return null;
+  if (typeof body === 'string') return body;
+  if (Array.isArray(body)) return readableError(body[0]);
+  if (body.detail) return body.detail;
+  return readableError(Object.values(body)[0]);
+}
+
+async function request(method, path, data) {
+  if (__DEMO__) return demoRequest(method, path, data);
+
+  let response;
+  try {
+    response = await fetch(`${ROOT}/${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(getToken() && { Authorization: `Token ${getToken()}` }),
+      },
+      body: data ? JSON.stringify(data) : undefined,
+    });
+  } catch {
+    throw new Error("Can't reach the server. Check that it's running, then try again.");
+  }
+  if (response.status === 401) signOut();
+  if (response.status === 204) return null;
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(readableError(body) || 'Something went wrong. Try again.');
+  return body;
+}
+
+export async function signIn(username, password) {
+  const { token } = await request('POST', 'login/', { username, password });
+  localStorage.setItem(TOKEN, token);
+}
+
+export const api = {
+  get: (path) => request('GET', path),
+  post: (path, data) => request('POST', path, data),
+  put: (path, data) => request('PUT', path, data),
+  remove: (path) => request('DELETE', path),
+};
